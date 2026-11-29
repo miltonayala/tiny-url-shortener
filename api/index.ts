@@ -10,6 +10,7 @@ import swaggerJsdoc from 'swagger-jsdoc';
 import { pool } from './db.js';
 
 const app = express();
+app.set('trust proxy', 1); // Vercel terminates TLS, so req.protocol should read the forwarded https
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(cors());
 app.use(express.json());
@@ -22,6 +23,10 @@ const hourlyCreateMap = new Map<string, number[]>();
 
 const getClientIp = (req: Request): string =>
   (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.socket.remoteAddress || 'unknown';
+
+// Short links always use the configured public domain; the Host header is client-controlled.
+const getBaseUrl = (req: Request): string =>
+  process.env.PUBLIC_BASE_URL?.replace(/\/+$/, '') || `${req.protocol}://${req.get('host')}`;
 
 const burstLimiter = (req: Request, res: Response, next: NextFunction) => {
   const ip = getClientIp(req);
@@ -146,7 +151,7 @@ app.post('/api/shorten', parseAuth, hourlyCreationLimiter, async (req: AuthReque
 
     const id = nanoid(7);
     const slug = cleanHandle || id;
-    const baseUrl = `${req.protocol}://${req.get('host')}`;
+    const baseUrl = getBaseUrl(req);
     const shortened_url = `${baseUrl}/${slug}`;
     const payload = {
       ip: getClientIp(req),
@@ -328,7 +333,7 @@ app.patch('/api/urls/:id', parseAuth, async (req: AuthRequest, res: Response) =>
     if (cleanHandle && !/^[a-z0-9-]{3,30}$/.test(cleanHandle)) {
       return res.status(400).json({ error: 'Invalid custom handle format.' });
     }
-    const baseUrl = `${req.protocol}://${req.get('host')}`;
+    const baseUrl = getBaseUrl(req);
     const shortened_url = `${baseUrl}/${cleanHandle || id}`;
 
     const ownerFilter = req.user.role === 'admin' ? '' : 'AND created_by = $5';
