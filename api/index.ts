@@ -5,8 +5,8 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'node:crypto';
 import { nanoid } from 'nanoid';
-import swaggerJsdoc from 'swagger-jsdoc';
 import { pool } from './db.js';
+import { openApiSpec } from './openapi.js';
 
 const app = express();
 app.set('trust proxy', 1); // Vercel terminates TLS, so req.protocol should read the forwarded https
@@ -61,13 +61,6 @@ const hourlyCreationLimiter = (req: Request, res: Response, next: NextFunction) 
 app.use(burstLimiter);
 
 // --- SWAGGER SETUP ---
-const swaggerSpec = swaggerJsdoc({
-  definition: {
-    openapi: '3.0.0',
-    info: { title: 'Tiny URL Shortener API', version: '1.0.0' },
-  },
-  apis: ['./api/index.ts'],
-});
 // Swagger UI is loaded from the CDN; the API only serves the spec.
 // Plain routes (instead of swagger-ui-express) avoid Vercel missing the static files.
 const SWAGGER_HTML = `<!doctype html>
@@ -77,6 +70,12 @@ const SWAGGER_HTML = `<!doctype html>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>TinyLink API Docs</title>
   <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5.36.0/swagger-ui.css" />
+  <style>
+    /* Dark theme: invert the light Swagger UI, then rotate hues back so colors stay correct. */
+    body { background: #0f1116; }
+    .swagger-ui { filter: invert(88%) hue-rotate(180deg); }
+    .swagger-ui img, .swagger-ui .microlight { filter: invert(100%) hue-rotate(180deg); }
+  </style>
 </head>
 <body>
   <div id="swagger-ui"></div>
@@ -86,7 +85,7 @@ const SWAGGER_HTML = `<!doctype html>
   </script>
 </body>
 </html>`;
-app.get('/api/docs/spec.json', (_req: Request, res: Response) => res.json(swaggerSpec));
+app.get('/api/docs/spec.json', (_req: Request, res: Response) => res.json(openApiSpec));
 app.get(['/api/docs', '/api/docs/'], (_req: Request, res: Response) => res.type('html').send(SWAGGER_HTML));
 
 // --- AUTH MIDDLEWARE (Optional for shorten, required for dashboard) ---
@@ -134,12 +133,6 @@ const isValidEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
 
 // --- ENDPOINTS ---
 
-/**
- * @openapi
- * /api/shorten:
- *   post:
- *     summary: Create a shortened URL (Guest or Authenticated)
- */
 app.post('/api/shorten', parseAuth, hourlyCreationLimiter, async (req: AuthRequest, res: Response) => {
   try {
     const { original_url, custom_url_handle } = req.body;
@@ -204,12 +197,6 @@ app.post('/api/shorten', parseAuth, hourlyCreationLimiter, async (req: AuthReque
   }
 });
 
-/**
- * @openapi
- * /api/auth/send-code:
- *   post:
- *     summary: Email a 6-digit verification code before sign-up
- */
 app.post('/api/auth/send-code', async (req: Request, res: Response) => {
   try {
     const email = String(req.body.email || '').trim().toLowerCase();
@@ -234,12 +221,6 @@ app.post('/api/auth/send-code', async (req: Request, res: Response) => {
   }
 });
 
-/**
- * @openapi
- * /api/auth/verify-code:
- *   post:
- *     summary: Check the verification code and return a short-lived email token
- */
 app.post('/api/auth/verify-code', async (req: Request, res: Response) => {
   try {
     const email = String(req.body.email || '').trim().toLowerCase();
@@ -260,12 +241,6 @@ app.post('/api/auth/verify-code', async (req: Request, res: Response) => {
   }
 });
 
-/**
- * @openapi
- * /api/auth/register:
- *   post:
- *     summary: Register a new user (requires a verified email token)
- */
 app.post('/api/auth/register', async (req: Request, res: Response) => {
   try {
     const { username, email, password, fingerprint, emailToken } = req.body;
@@ -294,12 +269,6 @@ app.post('/api/auth/register', async (req: Request, res: Response) => {
   }
 });
 
-/**
- * @openapi
- * /api/auth/login:
- *   post:
- *     summary: Login with username or email
- */
 app.post('/api/auth/login', async (req: Request, res: Response) => {
   try {
     const { identifier, password } = req.body; // identifier = username OR email
@@ -320,12 +289,6 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
   }
 });
 
-/**
- * @openapi
- * /api/urls:
- *   get:
- *     summary: Fetch user URLs (or all URLs if admin)
- */
 app.get('/api/urls', parseAuth, async (req: AuthRequest, res: Response) => {
   if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
   try {
@@ -341,12 +304,6 @@ app.get('/api/urls', parseAuth, async (req: AuthRequest, res: Response) => {
   }
 });
 
-/**
- * @openapi
- * /api/urls/{id}:
- *   patch:
- *     summary: Edit original URL or custom handle
- */
 app.patch('/api/urls/:id', parseAuth, async (req: AuthRequest, res: Response) => {
   if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
   const { id } = req.params;
@@ -376,12 +333,6 @@ app.patch('/api/urls/:id', parseAuth, async (req: AuthRequest, res: Response) =>
   }
 });
 
-/**
- * @openapi
- * /api/urls/{id}:
- *   delete:
- *     summary: Soft-delete a URL
- */
 app.delete('/api/urls/:id', parseAuth, async (req: AuthRequest, res: Response) => {
   if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
   const { id } = req.params;
@@ -416,12 +367,6 @@ const findOriginalUrl = async (raw: string): Promise<string | null> => {
   return result.rows[0]?.original_url ?? null;
 };
 
-/**
- * @openapi
- * /api/{slug}:
- *   get:
- *     summary: Get the original URL for a short slug as JSON
- */
 app.get('/api/:slug', async (req: Request, res: Response, next: NextFunction) => {
   // Vercel rewrites /api/index.ts requests through here; leave those to the redirect handler.
   if (req.params.slug === 'index.ts') return next();
