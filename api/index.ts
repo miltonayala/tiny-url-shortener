@@ -25,8 +25,12 @@ const getClientIp = (req: Request): string =>
   (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.socket.remoteAddress || 'unknown';
 
 // Short links always use the configured public domain; the Host header is client-controlled.
-const getBaseUrl = (req: Request): string =>
-  process.env.PUBLIC_BASE_URL?.replace(/\/+$/, '') || `${req.protocol}://${req.get('host')}`;
+// A bare domain (no scheme) would be saved as a relative link, so add https:// when it's missing.
+const getBaseUrl = (req: Request): string => {
+  const configured = process.env.PUBLIC_BASE_URL?.trim().replace(/\/+$/, '');
+  if (configured) return /^https?:\/\//i.test(configured) ? configured : `https://${configured}`;
+  return `${req.protocol}://${req.get('host')}`;
+};
 
 const burstLimiter = (req: Request, res: Response, next: NextFunction) => {
   const ip = getClientIp(req);
@@ -161,18 +165,18 @@ app.post('/api/shorten', parseAuth, hourlyCreationLimiter, async (req: AuthReque
     // 3. Guest = DB default expiration (1 yr); User = NULL expiration
     if (req.user) {
       const result = await pool.query(
-        `INSERT INTO url_urls (id, original_url, shortened_url, custom_url_handle, expiration_date, created_by, created_by_payload)
-         VALUES ($1, $2, $3, $4, NULL, $5, $6) RETURNING *`,
-        [id, original_url, shortened_url, cleanHandle, req.user.id, JSON.stringify(payload)]
+        `INSERT INTO url_urls (id, original_url, custom_url_handle, expiration_date, created_by, created_by_payload)
+         VALUES ($1, $2, $3, NULL, $4, $5) RETURNING *`,
+        [id, original_url, cleanHandle, req.user.id, JSON.stringify(payload)]
       );
-      return res.status(201).json(result.rows[0]);
+      return res.status(201).json({ ...result.rows[0], shortened_url });
     } else {
       const result = await pool.query(
-        `INSERT INTO url_urls (id, original_url, shortened_url, custom_url_handle, created_by, created_by_payload)
-         VALUES ($1, $2, $3, $4, NULL, $5) RETURNING *`,
-        [id, original_url, shortened_url, cleanHandle, JSON.stringify(payload)]
+        `INSERT INTO url_urls (id, original_url, custom_url_handle, created_by, created_by_payload)
+         VALUES ($1, $2, $3, NULL, $4) RETURNING *`,
+        [id, original_url, cleanHandle, JSON.stringify(payload)]
       );
-      return res.status(201).json(result.rows[0]);
+      return res.status(201).json({ ...result.rows[0], shortened_url });
     }
 } catch (err: any) {
     console.error('SHORTEN ERROR:', err);
@@ -336,17 +340,17 @@ app.patch('/api/urls/:id', parseAuth, async (req: AuthRequest, res: Response) =>
     const baseUrl = getBaseUrl(req);
     const shortened_url = `${baseUrl}/${cleanHandle || id}`;
 
-    const ownerFilter = req.user.role === 'admin' ? '' : 'AND created_by = $5';
-    const params = [original_url, cleanHandle, shortened_url, id];
+    const ownerFilter = req.user.role === 'admin' ? '' : 'AND created_by = $4';
+    const params = [original_url, cleanHandle, id];
     if (req.user.role !== 'admin') params.push(req.user.id);
 
     const result = await pool.query(
-      `UPDATE url_urls SET original_url = $1, custom_url_handle = $2, shortened_url = $3
-       WHERE id = $4 AND deleted_at IS NULL ${ownerFilter} RETURNING *`,
+      `UPDATE url_urls SET original_url = $1, custom_url_handle = $2
+       WHERE id = $3 AND deleted_at IS NULL ${ownerFilter} RETURNING *`,
       params
     );
     if (result.rows.length === 0) return res.status(404).json({ error: 'URL not found or forbidden.' });
-    res.json(result.rows[0]);
+    res.json({ ...result.rows[0], shortened_url });
   } catch {
     res.status(500).json({ error: 'Update failed.' });
   }
