@@ -354,7 +354,9 @@ export default function App() {
           ))}
         </section>
       )}
-      <footer className="footer muted small">v{__APP_VERSION__} · {__APP_COMMIT__}</footer>
+      <footer className="footer muted small">
+        v{__APP_VERSION__} · {__APP_COMMIT__} · <a href="/api/docs/">API docs</a>
+      </footer>
     </div>
   );
 }
