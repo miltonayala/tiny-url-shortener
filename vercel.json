@@ -1,7 +1,6 @@
 {
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index.ts" },
-    { "source": "/:slug([a-zA-Z0-9_-]{3,30})", "destination": "/api/index.ts?slug=:slug" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/:slug([a-zA-Z0-9_-]{3,30})", "destination": "/api/index.ts?slug=:slug" }
   ]
 }

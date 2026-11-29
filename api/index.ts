@@ -142,8 +142,9 @@ app.post('/api/shorten', parseAuth, hourlyCreationLimiter, async (req: AuthReque
       );
       return res.status(201).json(result.rows[0]);
     }
-  } catch (err: any) {
-    res.status(500).json({ error: 'Server error creating URL.' });
+} catch (err: any) {
+    console.error('SHORTEN ERROR:', err);
+    res.status(500).json({ error: err.message || 'Server error creating URL.' });
   }
 });
 
