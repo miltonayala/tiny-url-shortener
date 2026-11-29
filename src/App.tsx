@@ -23,7 +23,8 @@ const COPY = {
     signUp: 'Create account',
     sendCode: 'Send verification code',
     verifyCreate: 'Verify & create account',
-    codeSentInfo: 'We sent a code to your email.',
+    codeSentInfo: "We sent a code to your email. Didn't get it? Check your spam folder.",
+    resend: 'Resend code',
     yourLinks: 'Your links',
     adminLinks: 'All links (admin)',
     edit: 'Edit',
@@ -52,7 +53,8 @@ const COPY = {
     signUp: 'Crear cuenta',
     sendCode: 'Enviar código de verificación',
     verifyCreate: 'Verificar y crear cuenta',
-    codeSentInfo: 'Enviamos un código a tu correo.',
+    codeSentInfo: 'Enviamos un código a tu correo. ¿No lo recibiste? Revisa tu carpeta de spam.',
+    resend: 'Reenviar código',
     yourLinks: 'Tus enlaces',
     adminLinks: 'Todos los enlaces (admin)',
     edit: 'Editar',
@@ -99,6 +101,7 @@ export default function App() {
   const [code, setCode] = useState('');
   const [codeSent, setCodeSent] = useState(false);
   const [verificationToken, setVerificationToken] = useState('');
+  const [cooldown, setCooldown] = useState(0); // seconds until "Resend code" is available
   const [token, setToken] = useState<string | null>(localStorage.getItem('token'));
   const [user, setUser] = useState<any>(JSON.parse(localStorage.getItem('user') || 'null'));
   const [links, setLinks] = useState<any[]>([]);
@@ -114,6 +117,12 @@ export default function App() {
   useEffect(() => {
     if (token) fetchLinks(token);
   }, [token]);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = setTimeout(() => setCooldown(cooldown - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [cooldown]);
 
   const handleShorten = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -145,7 +154,16 @@ export default function App() {
     setCodeSent(false);
     setCode('');
     setVerificationToken('');
+    setCooldown(0);
     setError('');
+  };
+
+  // Emails a code (first send or resend) and starts the resend cooldown.
+  const requestCode = async () => {
+    const sent = await post('/api/auth/send-code', { email });
+    setVerificationToken(sent.verificationToken);
+    setCodeSent(true);
+    setCooldown(30);
   };
 
   const handleAuth = async (e: React.FormEvent) => {
@@ -157,9 +175,7 @@ export default function App() {
         data = await post('/api/auth/login', { identifier, password });
       } else if (!codeSent) {
         // Step 1: email a verification code
-        const sent = await post('/api/auth/send-code', { email });
-        setVerificationToken(sent.verificationToken);
-        setCodeSent(true);
+        await requestCode();
         return;
       } else {
         // Step 2: confirm the code, then create the account
@@ -273,6 +289,9 @@ export default function App() {
                 required
                 autoFocus
               />
+              <button type="button" className="ghost" onClick={() => requestCode().catch((err) => setError((err as Error).message))} disabled={cooldown > 0}>
+                {cooldown > 0 ? `${t.resend} (${cooldown}s)` : t.resend}
+              </button>
             </>
           )}
 

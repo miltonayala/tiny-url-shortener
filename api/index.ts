@@ -283,6 +283,18 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
       return res.status(401).json({ error: 'Invalid credentials.' });
     }
     const token = jwt.sign({ id: user.id, username: user.username, role: user.role }, JWT_SECRET, { expiresIn: '7d' });
+
+    // Let the owner know about the sign-in. A failed email must not block the login.
+    try {
+      await sendEmail(
+        user.email,
+        'New sign-in to your TinyLink account',
+        `Hi **${user.username}**, your TinyLink account was just signed in to.\n\n- **Time:** ${new Date().toUTCString()}\n- **IP:** ${getClientIp(req)}\n\nIf this wasn't you, please contact the site administrator.`
+      );
+    } catch (err) {
+      console.error('LOGIN EMAIL ERROR:', err);
+    }
+
     res.json({ token, user: { id: user.id, username: user.username, email: user.email, role: user.role } });
   } catch {
     res.status(500).json({ error: 'Login failed.' });
