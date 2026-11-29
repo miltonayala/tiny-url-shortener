@@ -1,5 +1,8 @@
 import React, { useState, useEffect } from 'react';
 
+declare const __APP_VERSION__: string;
+declare const __APP_COMMIT__: string;
+
 const COPY = {
   en: {
     title: 'TinyLink',
@@ -346,6 +349,7 @@ export default function App() {
           ))}
         </section>
       )}
+      <footer className="footer muted small">v{__APP_VERSION__} · {__APP_COMMIT__}</footer>
     </div>
   );
 }

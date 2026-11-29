@@ -109,6 +109,8 @@ button.danger { color: var(--danger); }
 .url-input { font-size: 17px; padding: 14px 16px; }
 .row { display: flex; gap: 10px; }
 
+.footer { text-align: center; padding-top: 16px; }
+
 .error { color: var(--danger); margin: 0; text-align: center; }
 
 .result { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
