@@ -64,6 +64,11 @@ const COPY = {
   },
 };
 
+// Built from the current origin (your domain once live) plus the handle or ID,
+// so the dashboard never shows a stale stored URL.
+const shortUrlFor = (item: { id: string; custom_url_handle?: string | null }) =>
+  `${window.location.origin}/${item.custom_url_handle || item.id}`;
+
 const post = async (endpoint: string, body: unknown) => {
   const res = await fetch(endpoint, {
     method: 'POST',
@@ -334,7 +339,7 @@ export default function App() {
                 </div>
               ) : (
                 <div className="link-info">
-                  <a href={item.shortened_url} target="_blank" rel="noreferrer">{item.shortened_url}</a>
+                  <a href={shortUrlFor(item)} target="_blank" rel="noreferrer">{shortUrlFor(item)}</a>
                   <div className="muted small truncate">{item.original_url}</div>
                   <div className="muted small">
                     {t.expires}: {item.expiration_date ? new Date(item.expiration_date).toLocaleDateString() : t.never}
