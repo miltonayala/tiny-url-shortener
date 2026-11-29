@@ -3,6 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import crypto from 'node:crypto';
 import { nanoid } from 'nanoid';
 import swaggerUi from 'swagger-ui-express';
 import swaggerJsdoc from 'swagger-jsdoc';
@@ -75,6 +76,32 @@ const parseAuth = (req: AuthRequest, _res: Response, next: NextFunction) => {
   }
   next();
 };
+
+// --- EMAIL VERIFICATION HELPERS ---
+// Stateless: codes and tokens are signed with JWT_SECRET, so no DB table is needed.
+const sendEmail = async (to: string, subject: string, markdown: string) => {
+  const url = process.env.EMAIL_API_URL;
+  const apiKey = process.env.EMAIL_API_KEY;
+  if (!url || !apiKey) throw new Error('Email service is not configured.');
+
+  // Same shape as the working curl: the key travels in the JSON body.
+  // Apps Script answers the POST with a 302 to a GET endpoint, which returns 200.
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ apiKey, to, subject, markdown }),
+  });
+  if (!res.ok) {
+    const detail = (await res.text()).slice(0, 300);
+    console.error(`EMAIL API ${res.status}:`, detail);
+    throw new Error(`Email API responded with ${res.status}`);
+  }
+};
+
+const hashCode = (email: string, code: string) =>
+  crypto.createHmac('sha256', JWT_SECRET).update(`${email}:${code}`).digest('hex');
+
+const isValidEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 
 // --- ENDPOINTS ---
 
@@ -150,14 +177,78 @@ app.post('/api/shorten', parseAuth, hourlyCreationLimiter, async (req: AuthReque
 
 /**
  * @openapi
+ * /api/auth/send-code:
+ *   post:
+ *     summary: Email a 6-digit verification code before sign-up
+ */
+app.post('/api/auth/send-code', async (req: Request, res: Response) => {
+  try {
+    const email = String(req.body.email || '').trim().toLowerCase();
+    if (!isValidEmail(email)) return res.status(400).json({ error: 'Valid email required.' });
+
+    const taken = await pool.query('SELECT id FROM usr_users WHERE email = $1 LIMIT 1', [email]);
+    if (taken.rows.length > 0) return res.status(409).json({ error: 'Username or email already exists.' });
+
+    const code = String(crypto.randomInt(100000, 1000000));
+    const verificationToken = jwt.sign({ email, codeHash: hashCode(email, code), purpose: 'email-verify' }, JWT_SECRET, {
+      expiresIn: '10m',
+    });
+    await sendEmail(
+      email,
+      'Your TinyLink verification code',
+      `Your verification code is **${code}**.\n\nIt expires in 10 minutes. If you did not request it, you can ignore this email.`
+    );
+    res.json({ verificationToken });
+  } catch (err: any) {
+    console.error('SEND CODE ERROR:', err);
+    res.status(500).json({ error: 'Could not send verification email.' });
+  }
+});
+
+/**
+ * @openapi
+ * /api/auth/verify-code:
+ *   post:
+ *     summary: Check the verification code and return a short-lived email token
+ */
+app.post('/api/auth/verify-code', async (req: Request, res: Response) => {
+  try {
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const code = String(req.body.code || '').trim();
+    const verificationToken = String(req.body.verificationToken || '');
+
+    const payload = jwt.verify(verificationToken, JWT_SECRET) as any;
+    const valid =
+      payload.purpose === 'email-verify' &&
+      payload.email === email &&
+      payload.codeHash === hashCode(email, code);
+    if (!valid) return res.status(400).json({ error: 'Invalid or expired code.' });
+
+    const emailToken = jwt.sign({ email, purpose: 'email-verified' }, JWT_SECRET, { expiresIn: '30m' });
+    res.json({ emailToken });
+  } catch {
+    res.status(400).json({ error: 'Invalid or expired code.' });
+  }
+});
+
+/**
+ * @openapi
  * /api/auth/register:
  *   post:
- *     summary: Register a new user
+ *     summary: Register a new user (requires a verified email token)
  */
 app.post('/api/auth/register', async (req: Request, res: Response) => {
   try {
-    const { username, email, password, fingerprint } = req.body;
+    const { username, email, password, fingerprint, emailToken } = req.body;
     if (!username || !email || !password) return res.status(400).json({ error: 'All fields required.' });
+
+    const normalizedEmail = String(email).trim().toLowerCase();
+    try {
+      const verified = jwt.verify(String(emailToken || ''), JWT_SECRET) as any;
+      if (verified.purpose !== 'email-verified' || verified.email !== normalizedEmail) throw new Error();
+    } catch {
+      return res.status(403).json({ error: 'Please verify your email first.' });
+    }
 
     const hash = await bcrypt.hash(password, 10);
     const result = await pool.query(
@@ -281,26 +372,52 @@ app.delete('/api/urls/:id', parseAuth, async (req: AuthRequest, res: Response) =
   }
 });
 
+// --- SLUG LOOKUP (shared by JSON and redirect endpoints) ---
+// Generated IDs (nanoid) are case-sensitive, so they are matched exactly.
+// Custom handles are stored lowercase, so they are matched lowercased.
+const findOriginalUrl = async (raw: string): Promise<string | null> => {
+  const result = await pool.query(
+    `SELECT original_url FROM url_urls
+     WHERE (id = $1 OR custom_url_handle = $2)
+       AND deleted_at IS NULL
+       AND (expiration_date IS NULL OR expiration_date > NOW())
+     LIMIT 1`,
+    [raw, raw.toLowerCase()]
+  );
+  return result.rows[0]?.original_url ?? null;
+};
+
+/**
+ * @openapi
+ * /api/{slug}:
+ *   get:
+ *     summary: Get the original URL for a short slug as JSON
+ */
+app.get('/api/:slug', async (req: Request, res: Response, next: NextFunction) => {
+  // Vercel rewrites /api/index.ts requests through here; leave those to the redirect handler.
+  if (req.params.slug === 'index.ts') return next();
+
+  const raw = String(req.params.slug).trim();
+  try {
+    const originalUrl = await findOriginalUrl(raw);
+    if (!originalUrl) return res.status(404).json({ error: 'Short URL expired or does not exist.' });
+    return res.json({ original_url: originalUrl });
+  } catch {
+    return res.status(500).json({ error: 'Lookup failed.' });
+  }
+});
+
 // --- REDIRECT HANDLER ---
 app.get(['/:slug', '/api/index.ts'], async (req: Request, res: Response) => {
-  const slug = (req.params.slug || (req.query.slug as string))?.trim().toLowerCase();
-  if (!slug || slug === 'api') return res.status(404).send('Not found');
+  const raw = String(req.params.slug || (req.query.slug as string) || '').trim();
+  if (!raw || raw.toLowerCase() === 'api') return res.status(404).send('Not found');
 
   try {
-    const result = await pool.query(
-      `SELECT original_url FROM url_urls
-       WHERE (id = $1 OR custom_url_handle = $1)
-         AND deleted_at IS NULL
-         AND (expiration_date IS NULL OR expiration_date > NOW())
-       LIMIT 1`,
-      [slug]
-    );
-    if (result.rows.length === 0) {
-      return res.status(404).send('Short URL expired or does not exist.');
-    }
-    return res.redirect(302, result.rows[0].original_url);
+    const originalUrl = await findOriginalUrl(raw);
+    if (!originalUrl) return res.redirect(302, '/');
+    return res.redirect(302, originalUrl);
   } catch {
-    return res.status(500).send('Redirect error.');
+    return res.redirect(302, '/');
   }
 });
 

@@ -1,61 +1,75 @@
 import React, { useState, useEffect } from 'react';
 
-const PRESET_WORDS = [
-  'launch', 'promo', 'quick', 'event', 'offer',
-  'guide', 'share', 'turbo', 'spark', 'link'
-];
-
 const COPY = {
   en: {
     title: 'TinyLink',
     subtitle: 'Fast, secure, minimal URL shortener.',
     placeholder: 'Paste your long URL here (https://...)',
     customPlaceholder: 'Custom word (optional)',
-    presets: 'Quick words:',
     shortenBtn: 'Shorten',
     copyBtn: 'Copy',
     copied: 'Copied!',
-    loginToggle: 'Account / Login',
+    loginToggle: 'Account',
     logout: 'Logout',
-    usernameOrEmail: 'Username or Email',
+    usernameOrEmail: 'Username or email',
+    username: 'Username',
     password: 'Password',
-    email: 'Email (for sign up)',
-    username: 'Username (for sign up)',
-    signIn: 'Sign In',
-    signUp: 'Create Account',
-    yourLinks: 'Your Links',
-    adminLinks: 'All System Links (Admin)',
+    email: 'Email',
+    code: '6-digit code',
+    signIn: 'Sign in',
+    signUp: 'Create account',
+    sendCode: 'Send verification code',
+    verifyCreate: 'Verify & create account',
+    codeSentInfo: 'We sent a code to your email.',
+    yourLinks: 'Your links',
+    adminLinks: 'All links (admin)',
     edit: 'Edit',
     save: 'Save',
     delete: 'Delete',
-    expires: 'Expires:',
-    never: 'Never (Account)',
+    expires: 'Expires',
+    never: 'Never',
+    handlePlaceholder: 'Custom handle',
   },
   es: {
     title: 'TinyLink',
     subtitle: 'Acortador de enlaces rápido, seguro y minimalista.',
     placeholder: 'Pega tu enlace largo aquí (https://...)',
     customPlaceholder: 'Palabra personalizada (opcional)',
-    presets: 'Palabras rápidas:',
     shortenBtn: 'Acortar',
     copyBtn: 'Copiar',
     copied: '¡Copiado!',
-    loginToggle: 'Cuenta / Iniciar Sesión',
-    logout: 'Cerrar Sesión',
-    usernameOrEmail: 'Usuario o Correo',
+    loginToggle: 'Cuenta',
+    logout: 'Cerrar sesión',
+    usernameOrEmail: 'Usuario o correo',
+    username: 'Usuario',
     password: 'Contraseña',
-    email: 'Correo (para registro)',
-    username: 'Usuario (para registro)',
+    email: 'Correo',
+    code: 'Código de 6 dígitos',
     signIn: 'Entrar',
-    signUp: 'Crear Cuenta',
-    yourLinks: 'Tus Enlaces',
-    adminLinks: 'Todos los Enlaces (Admin)',
+    signUp: 'Crear cuenta',
+    sendCode: 'Enviar código de verificación',
+    verifyCreate: 'Verificar y crear cuenta',
+    codeSentInfo: 'Enviamos un código a tu correo.',
+    yourLinks: 'Tus enlaces',
+    adminLinks: 'Todos los enlaces (admin)',
     edit: 'Editar',
     save: 'Guardar',
     delete: 'Eliminar',
-    expires: 'Expira:',
-    never: 'Nunca (Cuenta)',
-  }
+    expires: 'Expira',
+    never: 'Nunca',
+    handlePlaceholder: 'Palabra personalizada',
+  },
+};
+
+const post = async (endpoint: string, body: unknown) => {
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
 };
 
 export default function App() {
@@ -68,12 +82,15 @@ export default function App() {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
 
-  // Auth & Dashboard state
+  // Auth & dashboard state
   const [authOpen, setAuthOpen] = useState(false);
   const [isRegister, setIsRegister] = useState(false);
   const [identifier, setIdentifier] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [codeSent, setCodeSent] = useState(false);
+  const [verificationToken, setVerificationToken] = useState('');
   const [token, setToken] = useState<string | null>(localStorage.getItem('token'));
   const [user, setUser] = useState<any>(JSON.parse(localStorage.getItem('user') || 'null'));
   const [links, setLinks] = useState<any[]>([]);
@@ -82,9 +99,7 @@ export default function App() {
   const [editHandle, setEditHandle] = useState('');
 
   const fetchLinks = async (authToken: string) => {
-    const res = await fetch('/api/urls', {
-      headers: { Authorization: `Bearer ${authToken}` }
-    });
+    const res = await fetch('/api/urls', { headers: { Authorization: `Bearer ${authToken}` } });
     if (res.ok) setLinks(await res.json());
   };
 
@@ -96,48 +111,76 @@ export default function App() {
     e.preventDefault();
     setError('');
     setShortResult('');
-    const res = await fetch('/api/shorten', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      },
-      body: JSON.stringify({ original_url: url, custom_url_handle: customHandle })
-    });
-    const data = await res.json();
-    if (!res.ok) return setError(data.error);
-    setShortResult(data.shortened_url);
-    setUrl('');
-    setCustomHandle('');
-    if (token) fetchLinks(token);
+    try {
+      const data = await fetch('/api/shorten', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ original_url: url, custom_url_handle: customHandle }),
+      }).then(async (res) => {
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error);
+        return json;
+      });
+      setShortResult(data.shortened_url);
+      setUrl('');
+      setCustomHandle('');
+      if (token) fetchLinks(token);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const resetAuthForm = () => {
+    setCodeSent(false);
+    setCode('');
+    setVerificationToken('');
+    setError('');
   };
 
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    const endpoint = isRegister ? '/api/auth/register' : '/api/auth/login';
-    const body = isRegister
-      ? {
+    try {
+      let data;
+      if (!isRegister) {
+        data = await post('/api/auth/login', { identifier, password });
+      } else if (!codeSent) {
+        // Step 1: email a verification code
+        const sent = await post('/api/auth/send-code', { email });
+        setVerificationToken(sent.verificationToken);
+        setCodeSent(true);
+        return;
+      } else {
+        // Step 2: confirm the code, then create the account
+        const verified = await post('/api/auth/verify-code', { email, code, verificationToken });
+        data = await post('/api/auth/register', {
           username: identifier,
           email,
           password,
-          fingerprint: { language: navigator.language, platform: navigator.platform, screen: `${window.screen.width}x${window.screen.height}` }
-        }
-      : { identifier, password };
+          emailToken: verified.emailToken,
+          fingerprint: {
+            language: navigator.language,
+            platform: navigator.platform,
+            screen: `${window.screen.width}x${window.screen.height}`,
+          },
+        });
+      }
 
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    });
-    const data = await res.json();
-    if (!res.ok) return setError(data.error);
-
-    localStorage.setItem('token', data.token);
-    localStorage.setItem('user', JSON.stringify(data.user));
-    setToken(data.token);
-    setUser(data.user);
-    setAuthOpen(false);
+      localStorage.setItem('token', data.token);
+      localStorage.setItem('user', JSON.stringify(data.user));
+      setToken(data.token);
+      setUser(data.user);
+      setAuthOpen(false);
+      setIdentifier('');
+      setEmail('');
+      setPassword('');
+      resetAuthForm();
+    } catch (err) {
+      setError((err as Error).message);
+    }
   };
 
   const handleLogout = () => {
@@ -150,10 +193,7 @@ export default function App() {
 
   const handleDelete = async (id: string) => {
     if (!token) return;
-    await fetch(`/api/urls/${id}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` }
-    });
+    await fetch(`/api/urls/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
     fetchLinks(token);
   };
 
@@ -162,7 +202,7 @@ export default function App() {
     const res = await fetch(`/api/urls/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ original_url: editUrl, custom_url_handle: editHandle })
+      body: JSON.stringify({ original_url: editUrl, custom_url_handle: editHandle }),
     });
     if (res.ok) {
       setEditingId(null);
@@ -171,152 +211,140 @@ export default function App() {
   };
 
   return (
-    <div style={{ maxWidth: 760, margin: '40px auto', padding: '0 20px', fontFamily: 'system-ui, sans-serif' }}>
-      {/* Top Bar: Language Toggle + Expandable Auth */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 32 }}>
-        <button onClick={() => setLang(lang === 'en' ? 'es' : 'en')} style={{ padding: '6px 12px', cursor: 'pointer' }}>
-          {lang === 'en' ? '🇪🇸 Español' : '🇺🇸 English'}
+    <div className="page">
+      <header className="topbar">
+        <button className="ghost" onClick={() => setLang(lang === 'en' ? 'es' : 'en')}>
+          {lang === 'en' ? 'Español' : 'English'}
         </button>
 
-        <div>
-          {user ? (
-            <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-              <span><strong>{user.username}</strong> ({user.role})</span>
-              <button onClick={handleLogout} style={{ padding: '6px 12px', cursor: 'pointer' }}>{t.logout}</button>
-            </div>
-          ) : (
-            <button onClick={() => setAuthOpen(!authOpen)} style={{ padding: '6px 14px', cursor: 'pointer' }}>
-              {t.loginToggle} {authOpen ? '▲' : '▼'}
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Expandable Inline Login / Register Menu */}
-      {authOpen && !user && (
-        <form onSubmit={handleAuth} style={{ padding: 20, border: '1px solid #ddd', borderRadius: 8, marginBottom: 24, display: 'grid', gap: 10 }}>
-          <div style={{ display: 'flex', gap: 10 }}>
-            <button type="button" onClick={() => setIsRegister(false)} style={{ fontWeight: !isRegister ? 'bold' : 'normal' }}>{t.signIn}</button>
-            <button type="button" onClick={() => setIsRegister(true)} style={{ fontWeight: isRegister ? 'bold' : 'normal' }}>{t.signUp}</button>
+        {user ? (
+          <div className="account">
+            <span>
+              <strong>{user.username}</strong> <span className="muted">({user.role})</span>
+            </span>
+            <button className="ghost" onClick={handleLogout}>{t.logout}</button>
           </div>
+        ) : (
+          <button className="ghost" onClick={() => setAuthOpen(!authOpen)}>
+            {t.loginToggle} {authOpen ? '▲' : '▼'}
+          </button>
+        )}
+      </header>
+
+      {authOpen && !user && (
+        <form className="card auth" onSubmit={handleAuth}>
+          <div className="tabs">
+            <button type="button" className={!isRegister ? 'tab active' : 'tab'} onClick={() => { setIsRegister(false); resetAuthForm(); }}>
+              {t.signIn}
+            </button>
+            <button type="button" className={isRegister ? 'tab active' : 'tab'} onClick={() => { setIsRegister(true); resetAuthForm(); }}>
+              {t.signUp}
+            </button>
+          </div>
+
           <input
             placeholder={isRegister ? t.username : t.usernameOrEmail}
             value={identifier}
             onChange={(e) => setIdentifier(e.target.value)}
             required
-            style={{ padding: 10 }}
+            disabled={codeSent}
           />
           {isRegister && (
-            <input
-              type="email"
-              placeholder={t.email}
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              style={{ padding: 10 }}
-            />
+            <input type="email" placeholder={t.email} value={email} onChange={(e) => setEmail(e.target.value)} required disabled={codeSent} />
           )}
-          <input
-            type="password"
-            placeholder={t.password}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            style={{ padding: 10 }}
-          />
-          <button type="submit" style={{ padding: 10, background: '#111', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer' }}>
-            {isRegister ? t.signUp : t.signIn}
+          <input type="password" placeholder={t.password} value={password} onChange={(e) => setPassword(e.target.value)} required disabled={codeSent} />
+
+          {isRegister && codeSent && (
+            <>
+              <p className="muted small">{t.codeSentInfo}</p>
+              <input
+                inputMode="numeric"
+                placeholder={t.code}
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                required
+                autoFocus
+              />
+            </>
+          )}
+
+          <button type="submit" className="primary">
+            {!isRegister ? t.signIn : codeSent ? t.verifyCreate : t.sendCode}
           </button>
         </form>
       )}
 
-      {/* Hero Shortener Box */}
-      <h1 style={{ fontSize: 36, marginBottom: 4 }}>{t.title}</h1>
-      <p style={{ color: '#555', marginBottom: 24 }}>{t.subtitle}</p>
+      <section className="hero">
+        <h1>{t.title}</h1>
+        <p className="muted">{t.subtitle}</p>
+      </section>
 
-      <form onSubmit={handleShorten} style={{ display: 'grid', gap: 12 }}>
+      <form className="card shortener" onSubmit={handleShorten}>
         <input
+          className="url-input"
           type="url"
           placeholder={t.placeholder}
           value={url}
           onChange={(e) => setUrl(e.target.value)}
           required
-          style={{ padding: 16, fontSize: 18, borderRadius: 8, border: '2px solid #222' }}
         />
-
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div className="row">
           <input
             type="text"
             placeholder={t.customPlaceholder}
             value={customHandle}
             onChange={(e) => setCustomHandle(e.target.value.replace(/[^a-zA-Z0-9-]/g, ''))}
             maxLength={30}
-            style={{ flex: 1, padding: 12, fontSize: 15, borderRadius: 8, border: '1px solid #ccc' }}
           />
-          <button type="submit" style={{ padding: '12px 28px', fontSize: 16, background: '#0070f3', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer' }}>
-            {t.shortenBtn}
-          </button>
-        </div>
-
-        {/* 10 Quick Preset Words */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', fontSize: 13 }}>
-          <span style={{ color: '#666' }}>{t.presets}</span>
-          {PRESET_WORDS.map((word) => (
-            <button
-              key={word}
-              type="button"
-              onClick={() => setCustomHandle(`${word}-${Math.floor(10 + Math.random() * 89)}`)}
-              style={{ padding: '3px 8px', borderRadius: 4, border: '1px solid #ddd', background: '#f9f9f9', cursor: 'pointer' }}
-            >
-              {word}
-            </button>
-          ))}
+          <button type="submit" className="primary">{t.shortenBtn}</button>
         </div>
       </form>
 
-      {error && <p style={{ color: 'crimson', marginTop: 12 }}>{error}</p>}
+      {error && <p className="error">{error}</p>}
 
       {shortResult && (
-        <div style={{ marginTop: 20, padding: 16, background: '#f0f7ff', borderRadius: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <a href={shortResult} target="_blank" rel="noreferrer" style={{ fontSize: 18, fontWeight: 'bold' }}>{shortResult}</a>
+        <div className="card result">
+          <a href={shortResult} target="_blank" rel="noreferrer">{shortResult}</a>
           <button
-            onClick={() => { navigator.clipboard.writeText(shortResult); setCopied(true); setTimeout(() => setCopied(false), 2000); }}
-            style={{ padding: '8px 16px', cursor: 'pointer' }}
+            className="ghost"
+            onClick={() => {
+              navigator.clipboard.writeText(shortResult);
+              setCopied(true);
+              setTimeout(() => setCopied(false), 2000);
+            }}
           >
             {copied ? t.copied : t.copyBtn}
           </button>
         </div>
       )}
 
-      {/* User / Admin Dashboard (Same Page) */}
       {user && (
-        <div style={{ marginTop: 48 }}>
+        <section className="dashboard">
           <h2>{user.role === 'admin' ? t.adminLinks : t.yourLinks}</h2>
           {links.map((item) => (
-            <div key={item.id} style={{ padding: 14, borderBottom: '1px solid #eee', display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+            <div key={item.id} className="card link-row">
               {editingId === item.id ? (
-                <div style={{ flex: 1, display: 'grid', gap: 8 }}>
-                  <input value={editUrl} onChange={(e) => setEditUrl(e.target.value)} style={{ padding: 6 }} />
-                  <input value={editHandle} onChange={(e) => setEditHandle(e.target.value)} placeholder="Custom handle" style={{ padding: 6 }} />
-                  <button onClick={() => handleSaveEdit(item.id)} style={{ width: 90 }}>{t.save}</button>
+                <div className="edit-form">
+                  <input value={editUrl} onChange={(e) => setEditUrl(e.target.value)} />
+                  <input value={editHandle} onChange={(e) => setEditHandle(e.target.value)} placeholder={t.handlePlaceholder} />
+                  <button className="primary" onClick={() => handleSaveEdit(item.id)}>{t.save}</button>
                 </div>
               ) : (
-                <div style={{ overflow: 'hidden' }}>
-                  <div><a href={item.shortened_url} target="_blank" rel="noreferrer"><strong>{item.shortened_url}</strong></a></div>
-                  <div style={{ fontSize: 13, color: '#555', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.original_url}</div>
-                  <div style={{ fontSize: 12, color: '#888' }}>
-                    {t.expires} {item.expiration_date ? new Date(item.expiration_date).toLocaleDateString() : t.never}
+                <div className="link-info">
+                  <a href={item.shortened_url} target="_blank" rel="noreferrer">{item.shortened_url}</a>
+                  <div className="muted small truncate">{item.original_url}</div>
+                  <div className="muted small">
+                    {t.expires}: {item.expiration_date ? new Date(item.expiration_date).toLocaleDateString() : t.never}
                   </div>
                 </div>
               )}
-
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <button onClick={() => { setEditingId(item.id); setEditUrl(item.original_url); setEditHandle(item.custom_url_handle || ''); }}>{t.edit}</button>
-                <button onClick={() => handleDelete(item.id)} style={{ color: 'crimson' }}>{t.delete}</button>
+              <div className="actions">
+                <button className="ghost" onClick={() => { setEditingId(item.id); setEditUrl(item.original_url); setEditHandle(item.custom_url_handle || ''); }}>{t.edit}</button>
+                <button className="ghost danger" onClick={() => handleDelete(item.id)}>{t.delete}</button>
               </div>
             </div>
           ))}
-        </div>
+        </section>
       )}
     </div>
   );
