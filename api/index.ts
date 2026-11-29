@@ -5,7 +5,6 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'node:crypto';
 import { nanoid } from 'nanoid';
-import swaggerUi from 'swagger-ui-express';
 import swaggerJsdoc from 'swagger-jsdoc';
 import { pool } from './db.js';
 
@@ -69,7 +68,26 @@ const swaggerSpec = swaggerJsdoc({
   },
   apis: ['./api/index.ts'],
 });
-app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+// Swagger UI is loaded from the CDN; the API only serves the spec.
+// Plain routes (instead of swagger-ui-express) avoid Vercel missing the static files.
+const SWAGGER_HTML = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TinyLink API Docs</title>
+  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5.36.0/swagger-ui.css" />
+</head>
+<body>
+  <div id="swagger-ui"></div>
+  <script src="https://unpkg.com/swagger-ui-dist@5.36.0/swagger-ui-bundle.js"></script>
+  <script>
+    window.onload = () => SwaggerUIBundle({ url: '/api/docs/spec.json', dom_id: '#swagger-ui' });
+  </script>
+</body>
+</html>`;
+app.get('/api/docs/spec.json', (_req: Request, res: Response) => res.json(swaggerSpec));
+app.get(['/api/docs', '/api/docs/'], (_req: Request, res: Response) => res.type('html').send(SWAGGER_HTML));
 
 // --- AUTH MIDDLEWARE (Optional for shorten, required for dashboard) ---
 interface AuthRequest extends Request {
