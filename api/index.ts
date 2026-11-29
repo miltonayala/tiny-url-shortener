@@ -33,6 +33,8 @@ const getBaseUrl = (req: Request): string => {
 };
 
 const burstLimiter = (req: Request, res: Response, next: NextFunction) => {
+  // Swagger UI loads many assets in parallel; don't rate-limit the docs.
+  if (req.path.startsWith('/api/docs')) return next();
   const ip = getClientIp(req);
   const now = Date.now();
   const timestamps = (burstMap.get(ip) || []).filter((t) => now - t < 1000);
