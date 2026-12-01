@@ -16,7 +16,7 @@ app.use(express.json());
 
 const JWT_SECRET = process.env.JWT_SECRET || 'change-this-secret-in-prod';
 
-// --- RATE LIMITING (2 req/sec per entity & 5 links/hr per IP) ---
+// --- RATE LIMITING (2 req/sec per entity & 5 links/hr per IP) /test ---
 const burstMap = new Map<string, number[]>();
 const hourlyCreateMap = new Map<string, number[]>();
 
